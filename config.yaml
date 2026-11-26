@@ -1,0 +1,327 @@
+# DNS Security Monitoring Dashboard - configuration
+# Every value is validated by config.py (Pydantic). Unknown keys are errors.
+# Offline by default: no network calls are made unless enrichment.offline=false.
+
+version: "2.0"
+
+app:
+  name: "DNS Security Monitoring Dashboard"
+  max_upload_mb: 50
+  page_size: 500
+
+ingest:
+  bind_merge_window_seconds: 5.0
+  chunk_size: 200000
+  strict: false
+  assume_utc: true
+  max_bad_row_ratio: 0.25
+
+detectors:
+  dga:
+    enabled: true
+    min_label_len: 6
+    score_threshold: 45.0
+    use_ml: true
+    ml_model_path: "models/dga_ngram.joblib"
+    ml_weight: 0.65
+    ml_min_probability: 0.50
+  tunneling:
+    enabled: true
+    min_queries: 20
+    score_threshold: 45.0
+    min_unique_ratio: 0.0
+    cross_host_weight: 0.10
+  beaconing:
+    enabled: true
+    min_queries: 6
+    cv_threshold: 0.20
+    score_threshold: 50.0
+    max_interval_sec: 86400
+  nxdomain_spike:
+    enabled: true
+    window_minutes: 5.0
+    count_threshold: 20
+    min_total: 10
+  typosquat:
+    enabled: true
+    max_distance: 2
+    min_brand_len: 5
+    score_threshold: 45.0
+    edit_score: 88.0
+    distance_penalty: 24.0
+    homoglyph_score: 92.0
+    combosquat_score: 72.0
+    tld_swap_score: 52.0
+  fast_flux:
+    enabled: true
+    min_resolved: 8
+    min_distinct_ips: 4
+    score_threshold: 45.0
+    short_ttl_sec: 300
+  newly_registered:
+    enabled: true
+    max_age_days: 7.0
+    score_threshold: 40.0
+    alert_on_unknown: false
+  doh_evasion:
+    enabled: true
+    score: 55.0
+  dedupe_window_minutes: 30.0
+
+allowlists:
+  # Bundled popular-domain snapshot (Tranco-style, offline). These are never
+  # treated as DGA / typosquat / NRD. Extend with your own domains.
+  domains:
+    - google.com
+    - youtube.com
+    - microsoft.com
+    - office.com
+    - office365.com
+    - live.com
+    - outlook.com
+    - github.com
+    - github.io
+    - gitlab.com
+    - stackoverflow.com
+    - wikipedia.org
+    - amazon.com
+    - aws.amazon.com
+    - apple.com
+    - icloud.com
+    - cloudflare.com
+    - akadns.net
+    - akamai.net
+    - linkedin.com
+    - slack.com
+    - zoom.us
+    - dropbox.com
+    - netflix.com
+    - spotify.com
+    - adobe.com
+    - salesforce.com
+    - notion.so
+    - atlassian.com
+    - gmail.com
+    - reddit.com
+    - twitter.com
+    - x.com
+    - npmjs.com
+    - python.org
+    - docker.com
+    - ubuntu.com
+    - mozilla.org
+    - wordpress.com
+    - bing.com
+    - yahoo.com
+    - paypal.com
+    - chase.com
+    - hdfcbank.com
+    - icicibank.com
+    - sbi.co.in
+    - axisbank.com
+    - kotak.com
+    - qualcomm.com
+    - swiggy.com
+    - zomato.com
+    - tiktokcdn.com
+    - tiktok.com
+    - whatsapp.com
+    - instagram.com
+    - facebook.com
+    - telegram.org
+    - discord.com
+    - twitch.tv
+    - steamcommunity.com
+    - ebay.com
+    - walmart.com
+    - target.com
+    - bestbuy.com
+    - nytimes.com
+    - bbc.co.uk
+    - cnn.com
+    - medium.com
+    - quora.com
+    - pinterest.com
+    - tumblr.com
+    - vimeo.com
+    - soundcloud.com
+    - duolingo.com
+    - coursera.org
+    - udemy.com
+    - khanacademy.org
+    - mit.edu
+    - harvard.edu
+    - stanford.edu
+    - nih.gov
+    - irs.gov
+    - india.gov.in
+    - nic.in
+    - gov.in
+    - ac.in
+    - edu.in
+    - co.in
+    - com.sg
+    - co.kr
+    - com.pk
+    - case.com
+    - phase.com
+    - apply.com
+    - ample.com
+    - apple.co
+    - google.co.in
+    - google.co.uk
+    - amazon.co.uk
+    - amazon.in
+    - flipkart.com
+    - paytm.com
+    - phonepe.com
+    - binance.com
+    - coinbase.com
+    - metamask.io
+    - docusign.com
+    - okta.com
+    - auth0.com
+    - onelogin.com
+    - duosecurity.com
+    - crowdstrike.com
+    - sentinelone.com
+    - splunk.com
+    - elastic.co
+    - wazuh.com
+    - virustotal.com
+    - abuse.ch
+    - feodotracker.abuse.ch
+    - urlhaus.abuse.ch
+
+  # Frequently impersonated brands. The second-level label is compared, not
+  # the whole FQDN, so brand.co.uk style TLD swaps are handled explicitly.
+  brands:
+    - google.com
+    - paypal.com
+    - microsoft.com
+    - apple.com
+    - amazon.com
+    - facebook.com
+    - github.com
+    - netflix.com
+    - chase.com
+    - dropbox.com
+    - instagram.com
+    - whatsapp.com
+    - linkedin.com
+    - twitter.com
+    - hdfcbank.com
+    - icicibank.com
+    - sbi.co.in
+    - axisbank.com
+    - kotak.com
+    - flipkart.com
+    - swiggy.com
+    - zomato.com
+    - paytm.com
+    - phonepe.com
+    - binance.com
+    - coinbase.com
+    - metamask.io
+    - docusign.com
+    - salesforce.com
+    - zoom.us
+    - slack.com
+    - spotify.com
+    - steamcommunity.com
+    - telegram.org
+
+  # Public DoH endpoints. Watchlist only: DoH traffic is encrypted by design.
+  doh_providers:
+    - cloudflare-dns.com
+    - dns.google
+    - doh.opendns.com
+    - mozilla.cloudflare-dns.com
+    - dns.quad9.net
+    - doh.cleanbrowsing.org
+    - dns.nextdns.io
+    - doh.libredns.gr
+
+  # Legitimate words that are edit-distance close to a brand. Without this,
+  # case.com / phase.com / apply.com / ample.com raise Critical typosquats.
+  benign_labels:
+    - case
+    - phase
+    - apply
+    - ample
+    - chase
+    - cache
+    - grape
+    - apple
+    - micro
+    - soft
+    - face
+    - book
+    - drop
+    - box
+    - net
+    - flix
+    - pay
+    - pal
+    - git
+    - hub
+    - lab
+    - map
+    - open
+    - phone
+    - pe
+    - steam
+    - community
+
+  # Fixed-interval but legitimate services. Beaconing still reports the
+  # interval; it simply does not raise a C2 alert for these.
+  known_pollers:
+    - time.windows.com
+    - time.apple.com
+    - time.cloudflare.com
+    - pool.ntp.org
+    - updates.microsoft.com
+    - update.googleapis.com
+    - connectivity-check.ubuntu.com
+
+risk:
+  detector_reliability:
+    dga: 0.90
+    tunneling: 0.95
+    beaconing: 0.85
+    nxdomain_spike: 0.80
+    typosquat: 0.75
+    fast_flux: 0.90
+    newly_registered: 0.70
+    doh_evasion: 0.50
+  corroboration_weight: 8.0
+  tactic_bonus: 4.0
+  chain_bonus: 8.0
+  max_corroboration: 30.0
+  incident_gap_minutes: 30.0
+
+enrichment:
+  # Offline is the default (NFR-03). Set to false only when you explicitly
+  # want RDAP lookups; every lookup is cached and rate-limited.
+  offline: true
+  rdap_base_url: "https://rdap.org/domain/{domain}"
+  cache_path: ".cache/rdap.sqlite"
+  rate_limit_per_second: 1.0
+  timeout_seconds: 10.0
+  retries: 2
+  intel_files: []
+
+export:
+  min_score: 65.0
+  rpz_ttl: 300
+  rpz_soa: "localhost. root.localhost."
+  require_review: true
+
+api:
+  token_env: "DNSMON_API_TOKEN"
+  allow_anonymous: false
+  page_size: 200
+
+storage:
+  directory: "data/store"
+  chunk_size: 200000

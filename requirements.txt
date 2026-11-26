@@ -1,0 +1,16 @@
+# Runtime dependencies, pinned to the versions this release was tested with.
+# Python 3.11+ (developed and CI-tested on 3.12).
+streamlit==1.67.0
+pandas==3.1.1
+numpy==2.5.4
+matplotlib==3.11.2
+pydantic==2.14.4
+PyYAML==6.0.3
+tldextract==5.4.0
+duckdb==2.0.1
+pyarrow==26.0.1
+scikit-learn==1.9.1
+joblib==1.6.0
+httpx==0.28.1
+fastapi==0.165.0
+uvicorn==0.54.0

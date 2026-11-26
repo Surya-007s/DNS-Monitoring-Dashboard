@@ -1,0 +1,22 @@
+[
+  {
+    "rows": 100000,
+    "alerts": 416,
+    "materialised": true,
+    "parse_seconds": 0.493,
+    "detect_seconds": 1.465,
+    "total_seconds": 1.958,
+    "rows_per_second_detect": 68254,
+    "detector_errors": []
+  },
+  {
+    "rows": 1000000,
+    "alerts": 416,
+    "materialised": true,
+    "parse_seconds": 6.159,
+    "detect_seconds": 3.762,
+    "total_seconds": 9.921,
+    "rows_per_second_detect": 265792,
+    "detector_errors": []
+  }
+]

@@ -1,0 +1,65 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "dns-security-monitoring-dashboard"
+version = "2.0.0"
+description = "Detect DGA, tunnelling, beaconing, fast-flux and typosquatting in DNS logs"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Apache-2.0" }
+authors = [{ name = "CyArt Tech LLP" }]
+dependencies = [
+    "streamlit==1.67.0",
+    "pandas==3.1.1",
+    "numpy==2.5.4",
+    "matplotlib==3.11.2",
+    "pydantic==2.14.4",
+    "PyYAML==6.0.3",
+    "tldextract==5.4.0",
+    "duckdb==2.0.1",
+    "pyarrow==26.0.1",
+    "scikit-learn==1.9.1",
+    "joblib==1.6.0",
+    "httpx==0.28.1",
+    "fastapi==0.165.0",
+    "uvicorn==0.54.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest==9.2.0", "hypothesis==6.170.17", "pytest-cov==7.1.0"]
+
+[project.scripts]
+dnsmon-triage = "triage:main"
+
+[tool.setuptools]
+py-modules = [
+    "api", "benchmark", "common", "config", "dashboard", "detectors",
+    "dga_model", "enrichment", "evaluate", "export", "log_generator",
+    "log_parser", "risk", "storage", "streaming", "train_dga_model", "triage",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+filterwarnings = [
+    "error::DeprecationWarning:tests.*",
+]
+
+[tool.coverage.run]
+source = ["."]
+# UI rendering, the demo generator's CLI, the release tooling and the
+# benchmark harness are exercised by smoke tests/CI rather than unit tests.
+omit = [
+    "tests/*",
+    "dashboard.py",
+    "triage.py",
+    "train_dga_model.py",
+    "benchmark.py",
+]
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true
+skip_covered = true

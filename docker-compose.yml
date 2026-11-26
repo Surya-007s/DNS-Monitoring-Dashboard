@@ -1,0 +1,26 @@
+services:
+  dashboard:
+    build: .
+    ports:
+      - "8501:8501"
+    volumes:
+      - ./data:/app/data
+      - ./.cache:/app/.cache
+    environment:
+      DNSMON_CONFIG: /app/config.yaml
+    restart: unless-stopped
+
+  api:
+    build: .
+    command: uvicorn api:app --host 0.0.0.0 --port 8000
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./data:/app/data
+      - ./.cache:/app/.cache
+    environment:
+      DNSMON_CONFIG: /app/config.yaml
+      DNSMON_STORE: /app/data/store
+      # Set this in a local .env file; never commit a real token.
+      DNSMON_API_TOKEN: ${DNSMON_API_TOKEN:-}
+    restart: unless-stopped

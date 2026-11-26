@@ -1,0 +1,14 @@
+# Streamlit runtime + theme configuration for the DNS Sentinel dashboard.
+# Keeping the dark theme here (rather than only in CSS) makes native widgets
+# such as date pickers, dropdowns and dataframes match the custom UI.
+
+[theme]
+base = "dark"
+primaryColor = "#22D3EE"
+backgroundColor = "#070B14"
+secondaryBackgroundColor = "#0F172A"
+textColor = "#E6EDF7"
+font = "sans serif"
+
+[browser]
+gatherUsageStats = false

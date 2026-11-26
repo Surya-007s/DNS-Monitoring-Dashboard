@@ -1,0 +1,21 @@
+# Local caches and generated artefacts
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.hypothesis/
+.coverage
+coverage.xml
+.cache/
+data/store/
+data/store_test/
+data/*.parquet
+models/*.joblib
+.venv/
+venv/
+.env
+*.log
+*.tmp
+
+# OS noise
+.DS_Store
+Thumbs.db

@@ -1,0 +1,39 @@
+# Sensitive profile: lower thresholds, shorter windows.
+# Expect more alerts; tune against your own baseline before enabling response
+# exports. All values are validated by config.py.
+
+detectors:
+  dga:
+    score_threshold: 35.0
+    min_label_len: 5
+  tunneling:
+    min_queries: 12
+    score_threshold: 40.0
+  beaconing:
+    min_queries: 5
+    cv_threshold: 0.15
+    score_threshold: 45.0
+  nxdomain_spike:
+    window_minutes: 5.0
+    count_threshold: 12
+  typosquat:
+    max_distance: 2
+    score_threshold: 40.0
+  fast_flux:
+    min_resolved: 6
+    min_distinct_ips: 3
+    score_threshold: 40.0
+  newly_registered:
+    max_age_days: 14.0
+    score_threshold: 35.0
+  dedupe_window_minutes: 15.0
+
+risk:
+  incident_gap_minutes: 15.0
+
+enrichment:
+  offline: true
+
+export:
+  min_score: 75.0
+  require_review: true

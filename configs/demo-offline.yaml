@@ -1,0 +1,16 @@
+# Local demo profile. Anonymous API access is convenient on localhost and
+# dangerous anywhere else. Do not use this profile in production.
+
+enrichment:
+  offline: true
+
+export:
+  min_score: 50.0
+  require_review: true
+
+api:
+  allow_anonymous: true
+  page_size: 500
+
+app:
+  max_upload_mb: 100

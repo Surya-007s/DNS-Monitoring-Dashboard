@@ -1,0 +1,26 @@
+DNS Security Monitoring Dashboard
+Copyright 2026 CyArt Tech LLP
+
+This product includes software developed by CyArt Tech LLP
+(https://github.com/CyArt-Tech/DNS-Security-Monitoring-Dashboard).
+
+Owner:      CyArt Tech LLP
+Maintainer: kishan-patel-cyart (https://github.com/kishan-patel-cyart)
+
+Licensed under the Apache License, Version 2.0 (the "License"); you may not
+use this software except in compliance with the License. A copy of the License
+is provided in the LICENSE file and at http://www.apache.org/licenses/LICENSE-2.0
+
+ATTRIBUTION REQUIREMENT
+In accordance with Section 4(d) of the License, any redistribution of this
+software or of any Derivative Work, in Source or Object form, must retain this
+NOTICE file (or its contents) and must visibly credit:
+
+    "DNS Security Monitoring Dashboard by CyArt Tech LLP - https://github.com/CyArt-Tech/DNS-Security-Monitoring-Dashboard"
+
+TRADEMARKS
+In accordance with Section 6 of the License, this License does not grant
+permission to use the names "CyArt", "CyArt Tech", "DNS Security Monitoring Dashboard", or any
+associated logos, except as required for reasonable and customary use in
+describing the origin of the Work. Derivative Works must not be presented as
+official CyArt Tech LLP products.
