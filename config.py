@@ -238,6 +238,25 @@ class RiskSettings(_Model):
         return {k: float(min(1.0, max(0.0, v))) for k, v in values.items()}
 
 
+class VirusTotalSettings(_Model):
+    """VirusTotal API v3 - disabled unless explicitly enabled + key present."""
+    enabled: bool = False
+    api_key_env: str = "VT_API_KEY"
+    base_url: str = "https://www.virustotal.com/api/v3"
+    cache_path: str = ".cache/virustotal.sqlite"
+    cache_ttl_hours: float = Field(default=24.0, gt=0)
+    rate_limit_per_minute: int = Field(default=4, ge=1, le=1000)
+    timeout_seconds: float = Field(default=15.0, gt=0, le=120)
+    retries: int = Field(default=1, ge=0, le=5)
+
+
+class GeoIpSettings(_Model):
+    """Offline GeoIP from a local database; no web service is contacted."""
+    enabled: bool = False
+    database_path: str = ""
+    provider: str = "maxmind"
+
+
 class EnrichmentSettings(_Model):
     offline: bool = True
     rdap_base_url: str = "https://rdap.org/domain/{domain}"
@@ -246,6 +265,8 @@ class EnrichmentSettings(_Model):
     timeout_seconds: float = Field(default=10.0, gt=0, le=120)
     retries: int = Field(default=2, ge=0, le=10)
     intel_files: list[str] = Field(default_factory=list)
+    virustotal: VirusTotalSettings = VirusTotalSettings()
+    geoip: GeoIpSettings = GeoIpSettings()
 
 
 class ExportSettings(_Model):

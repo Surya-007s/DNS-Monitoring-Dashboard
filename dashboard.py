@@ -50,11 +50,16 @@ from common import (
 )
 from config import get_config
 from detectors import run_all_detectors
+from domain_intel import (
+    build_assessment, domain_alerts, domain_hosts, domain_rows, domain_stats,
+    query_breakdown, related_domains, response_ip_summary, top_subdomains,
+)
 from evaluate import evaluate_against_ground_truth
 from export import (
     ReviewRequired, export_blocklist, export_cef, export_elastic_bulk,
     export_json_lines, export_rpz, export_splunk_hec, export_stix,
 )
+from enrichment import RDAPEnricher, load_intel_files
 from log_generator import generate_dataset
 from log_parser import load_log, load_log_bytes
 from risk import (
@@ -63,6 +68,7 @@ from risk import (
     risk_formula_text,
 )
 from storage import Store
+from threat_intel import GeoIP, VirusTotal, virustotal_url
 
 BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_LOG_PATH = BASE_DIR / "data" / "dns_log_synthetic.csv"
@@ -70,15 +76,15 @@ DEFAULT_LOG_PATH = BASE_DIR / "data" / "dns_log_synthetic.csv"
 # ---------------------------------------------------------------------------
 # Theme tokens
 # ---------------------------------------------------------------------------
-BG = "#070B14"
-BG_2 = "#0B1120"
-PANEL = "rgba(16, 24, 39, 0.72)"
-PANEL_SOLID = "#0F172A"
+BG = "#071322"
+BG_2 = "#0A1428"
+PANEL = "rgba(11, 22, 39, 0.72)"
+PANEL_SOLID = "#0B1627"
 GRID = "rgba(148, 163, 184, 0.14)"
 TEXT = "#E6EDF7"
-MUTED = "#8B98AC"
-ACCENT = "#22D3EE"
-ACCENT_2 = "#8B5CF6"
+MUTED = "#859EB5"
+ACCENT = "#4686F3"
+ACCENT_2 = "#3B82F6"
 ACCENT_3 = "#34D399"
 
 # Vivid UI severity palette (kept separate from the detection-layer colours).
@@ -116,17 +122,17 @@ CUSTOM_CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
 
 :root {
-  --bg: #070B14;
-  --bg-2: #0B1120;
-  --panel: rgba(16, 24, 39, 0.72);
-  --panel-solid: #0F172A;
+  --bg: #071322;
+  --bg-2: #0A1729;
+  --panel: rgba(11, 22, 39, 0.72);
+  --panel-solid: #0B1627;
   --stroke: rgba(148, 163, 184, 0.12);
   --stroke-strong: rgba(148, 163, 184, 0.22);
   --hairline: rgba(148, 163, 184, 0.10);
   --text: #E6EDF7;
-  --muted: #8B98AC;
-  --accent: #22D3EE;
-  --accent-2: #8B5CF6;
+  --muted: #859EB5;
+  --accent: #4686F3;
+  --accent-2: #3B82F6;
   --accent-3: #34D399;
   --critical: #FF4D6D;
   --high: #FB923C;
@@ -140,11 +146,11 @@ CUSTOM_CSS = """
 html, body, [class*="css"] { font-family: var(--font); }
 .stApp {
   color: var(--text);
-  background-color: #070B14;
+  background-color: #071322;
   background-image:
-    radial-gradient(1200px 620px at 10% -12%, rgba(34, 211, 238, 0.10), transparent 60%),
-    radial-gradient(980px 540px at 96% -4%, rgba(139, 92, 246, 0.12), transparent 58%),
-    radial-gradient(900px 700px at 50% 120%, rgba(34, 211, 238, 0.05), transparent 60%),
+    radial-gradient(1200px 620px at 10% -12%, rgba(70, 134, 243, 0.10), transparent 60%),
+    radial-gradient(980px 540px at 96% -4%, rgba(59, 130, 246, 0.12), transparent 58%),
+    radial-gradient(900px 700px at 50% 120%, rgba(70, 134, 243, 0.05), transparent 60%),
     linear-gradient(rgba(148, 163, 184, 0.028) 1px, transparent 1px),
     linear-gradient(90deg, rgba(148, 163, 184, 0.028) 1px, transparent 1px);
   background-size: auto, auto, auto, 46px 46px, 46px 46px;
@@ -169,7 +175,7 @@ a { color: var(--accent) !important; }
 
 /* ---------- Sidebar ---------- */
 section[data-testid="stSidebar"] {
-  background: linear-gradient(180deg, #0A0F1C 0%, #080C16 100%);
+  background: linear-gradient(180deg, #050C1A 0%, #040B1B 100%);
   border-right: 1px solid var(--stroke);
 }
 section[data-testid="stSidebar"] * { color: var(--text); }
@@ -178,9 +184,9 @@ section[data-testid="stSidebar"] > div:first-child { padding-top: 0.7rem; }
 .side-brand { display:flex; gap:12px; align-items:center; padding:6px 2px 14px; }
 .side-logo {
   width:42px; height:42px; border-radius:12px; flex:0 0 auto;
-  background: linear-gradient(135deg, #67E8F9, #22D3EE 42%, #8B5CF6);
+  background: linear-gradient(135deg, #7FA8F8, #4686F3 42%, #3B82F6);
   display:flex; align-items:center; justify-content:center;
-  box-shadow: 0 8px 24px rgba(34, 211, 238, 0.28), inset 0 1px 0 rgba(255,255,255,0.5);
+  box-shadow: 0 8px 24px rgba(70, 134, 243, 0.28), inset 0 1px 0 rgba(255,255,255,0.5);
 }
 .side-name { font-weight:800; font-size:13.5px; letter-spacing:0.10em; line-height:1.2; }
 .side-sub { color:var(--muted); font-size:9px; letter-spacing:0.16em; text-transform:uppercase; margin-top:2px; }
@@ -213,7 +219,7 @@ section[data-testid="stSidebar"] > div:first-child { padding-top: 0.7rem; }
 [data-testid="stExpandSidebarButton"]:hover,
 [data-testid="stSidebarCollapseButton"] button:hover {
   border-color: var(--accent) !important;
-  background: rgba(34, 211, 238, 0.14) !important;
+  background: rgba(70, 134, 243, 0.14) !important;
 }
 [data-testid="stExpandSidebarButton"]:hover span,
 [data-testid="stSidebarCollapseButton"] button:hover span { color: var(--accent) !important; }
@@ -227,13 +233,13 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"] {
   transition: all .15s ease !important; cursor:pointer;
 }
 section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:hover {
-  background: rgba(34, 211, 238, 0.055) !important;
-  border-color: rgba(34, 211, 238, 0.14) !important;
+  background: rgba(70, 134, 243, 0.055) !important;
+  border-color: rgba(70, 134, 243, 0.14) !important;
 }
 section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:checked) {
-  background: linear-gradient(90deg, rgba(34,211,238,0.15), rgba(139,92,246,0.07)) !important;
-  border-color: rgba(34, 211, 238, 0.30) !important;
-  box-shadow: inset 2.5px 0 0 #22D3EE;
+  background: linear-gradient(90deg, rgba(70,134,243,0.15), rgba(59,130,246,0.07)) !important;
+  border-color: rgba(70, 134, 243, 0.30) !important;
+  box-shadow: inset 2.5px 0 0 #4686F3;
 }
 section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div { width:100% !important; }
 section[data-testid="stSidebar"] label[data-testid="stRadioOption"] > div > div:first-child { display:none !important; }
@@ -246,7 +252,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"] p [role="img
   color: #64748B; margin-right: 9px;
   transition: color .15s ease;
 }
-section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:hover p [role="img"] { color: #A5F3FC; }
+section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:hover p [role="img"] { color: #A9C7FF; }
 section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:checked) p [role="img"] { color: var(--accent); }
 
 /* ---------- Hero ---------- */
@@ -256,8 +262,8 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
   padding: 24px 28px; margin-bottom: 22px;
   border: 1px solid var(--hairline); border-radius: 20px;
   background:
-    radial-gradient(620px 240px at 0% -10%, rgba(34,211,238,0.16), transparent 68%),
-    radial-gradient(540px 240px at 100% -10%, rgba(139,92,246,0.16), transparent 68%),
+    radial-gradient(620px 240px at 0% -10%, rgba(70,134,243,0.16), transparent 68%),
+    radial-gradient(540px 240px at 100% -10%, rgba(59,130,246,0.16), transparent 68%),
     linear-gradient(135deg, rgba(19,28,46,0.92), rgba(8,13,24,0.94));
   box-shadow: 0 24px 64px rgba(0,0,0,0.38), inset 0 1px 0 rgba(255,255,255,0.05);
 }
@@ -272,7 +278,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 }
 .hero::after {
   content:''; position:absolute; left:0; right:0; top:0; height:1px;
-  background: linear-gradient(90deg, transparent, #22D3EE, #8B5CF6, transparent);
+  background: linear-gradient(90deg, transparent, #4686F3, #3B82F6, transparent);
   background-size: 200% 100%;
   opacity:0.9;
   animation: sweep 7s linear infinite;
@@ -283,9 +289,9 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 .hero-right { display:flex; flex-direction:column; align-items:flex-end; gap:10px; position:relative; z-index:1; }
 .brand-mark {
   width:56px; height:56px; border-radius:16px; flex:0 0 auto;
-  background: linear-gradient(135deg, #67E8F9, #22D3EE 42%, #8B5CF6);
+  background: linear-gradient(135deg, #7FA8F8, #4686F3 42%, #3B82F6);
   display:flex; align-items:center; justify-content:center;
-  box-shadow: 0 10px 30px rgba(34,211,238,0.30), inset 0 1px 0 rgba(255,255,255,0.55);
+  box-shadow: 0 10px 30px rgba(70,134,243,0.30), inset 0 1px 0 rgba(255,255,255,0.55);
 }
 .hero-kicker {
   display:flex; align-items:center; gap:7px;
@@ -294,8 +300,8 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 }
 .hero-title { font-size:26px; font-weight:800; letter-spacing:-0.03em; line-height:1.15; margin-top:3px; }
 .hero-ver {
-  font-family:var(--mono); font-size:9.5px; font-weight:600; color:#A5F3FC;
-  border:1px solid rgba(34,211,238,0.35); background:rgba(34,211,238,0.10);
+  font-family:var(--mono); font-size:9.5px; font-weight:600; color:#A9C7FF;
+  border:1px solid rgba(70,134,243,0.35); background:rgba(70,134,243,0.10);
   padding:2px 8px; border-radius:999px; vertical-align:middle; margin-left:8px;
 }
 .hero-sub { font-size:11.5px; color:var(--muted); margin-top:6px; letter-spacing:0.01em; }
@@ -317,14 +323,14 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
   display:flex; gap:14px; align-items:center; padding:14px 18px; margin: 2px 0 20px;
   border:1px solid var(--hairline); border-radius:15px;
   background:
-    radial-gradient(420px 120px at 0% 0%, rgba(34,211,238,0.10), transparent 70%),
+    radial-gradient(420px 120px at 0% 0%, rgba(70,134,243,0.10), transparent 70%),
     linear-gradient(90deg, rgba(19,28,46,0.72), rgba(10,16,29,0.62));
 }
 .page-intro-icon {
   width:42px; height:42px; border-radius:12px; flex:0 0 auto;
   display:flex; align-items:center; justify-content:center;
   color:var(--accent);
-  background: rgba(34,211,238,0.10); border:1px solid rgba(34,211,238,0.22);
+  background: rgba(70,134,243,0.10); border:1px solid rgba(70,134,243,0.22);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
 }
 .page-intro-body { min-width:0; }
@@ -346,7 +352,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 /* ---------- Section headers ---------- */
 .section-head { display:flex; justify-content:space-between; align-items:flex-end; gap:16px; margin: 30px 0 13px; flex-wrap:wrap; }
 .section-title { display:flex; align-items:center; gap:10px; font-size:17px; font-weight:750; letter-spacing:-0.015em; }
-.section-title .bar { width:3px; height:17px; border-radius:4px; background:linear-gradient(180deg,#22D3EE,#8B5CF6); box-shadow:0 0 12px rgba(34,211,238,0.45); }
+.section-title .bar { width:3px; height:17px; border-radius:4px; background:linear-gradient(180deg,#4686F3,#3B82F6); box-shadow:0 0 12px rgba(70,134,243,0.45); }
 .section-sub { font-size:9.5px; color:var(--muted); font-family:var(--mono); letter-spacing:0.06em; text-transform:uppercase; }
 .panel-title { display:flex; justify-content:space-between; align-items:baseline; gap:12px; font-weight:700; font-size:13px; margin: 1px 0 13px; }
 .panel-title span { color:var(--muted); font-weight:500; font-size:9.5px; font-family:var(--mono); letter-spacing:0.04em; text-transform:uppercase; }
@@ -405,7 +411,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
   position:absolute; right:-22px; bottom:-34px;
   width:110px; height:110px; border-radius:50%; pointer-events:none;
   background: radial-gradient(circle at 30% 30%, var(--accent)44, transparent 62%),
-              radial-gradient(circle at 68% 68%, #8B5CF62E, transparent 60%);
+              radial-gradient(circle at 68% 68%, #3B82F62E, transparent 60%);
   filter: blur(9px);
   opacity:0.55;
 }
@@ -437,7 +443,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 .briefing {
   border:1px solid var(--stroke); border-left:3px solid var(--accent);
   border-radius:12px; padding:14px 17px; margin-bottom:18px;
-  background: linear-gradient(135deg, rgba(34,211,238,0.07), rgba(139,92,246,0.04) 55%, rgba(15,23,42,0.4));
+  background: linear-gradient(135deg, rgba(70,134,243,0.07), rgba(59,130,246,0.04) 55%, rgba(15,23,42,0.4));
 }
 .briefing-kicker { font-family:var(--mono); font-size:9.5px; letter-spacing:0.18em; color:var(--accent); margin-bottom:6px; }
 .briefing-text { font-size:13.5px; line-height:1.62; color:#D6DEEB; }
@@ -450,7 +456,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 .crumbs .crumb-root {
   display:inline-flex; align-items:center; justify-content:center;
   width:26px; height:26px; border-radius:8px;
-  border:1px solid var(--stroke); background:rgba(34,211,238,0.10); color:var(--accent);
+  border:1px solid var(--stroke); background:rgba(70,134,243,0.10); color:var(--accent);
 }
 .crumbs .crumb {
   font-family:var(--mono); font-size:12.5px; color:var(--text);
@@ -502,7 +508,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 .chip {
   display:inline-flex; align-items:center; gap:5px; padding:2.5px 8px; border-radius:999px;
   border:1px solid rgba(148,163,184,0.16); background:rgba(148,163,184,0.055);
-  color:#A9B4C5; font-family:var(--mono); font-size:9px; letter-spacing:0.025em; white-space:nowrap;
+  color:#AEBECF; font-family:var(--mono); font-size:9px; letter-spacing:0.025em; white-space:nowrap;
 }
 .mono { font-family:var(--mono); }
 .tiny { font-size:9px; }
@@ -558,7 +564,7 @@ section[data-testid="stSidebar"] label[data-testid="stRadioOption"]:has(input:ch
 /* ---------- Streamlit chrome ---------- */
 div[data-testid="stVerticalBlockBorderWrapper"] {
   background:
-    radial-gradient(120% 120% at 100% 0%, rgba(34,211,238,0.035), transparent 55%),
+    radial-gradient(120% 120% at 100% 0%, rgba(70,134,243,0.035), transparent 55%),
     linear-gradient(160deg, rgba(17,24,39,0.58), rgba(9,14,26,0.58));
   border:1px solid var(--hairline) !important;
   border-radius:var(--radius);
@@ -576,13 +582,13 @@ div[data-testid="stVerticalBlockBorderWrapper"]:hover { border-color: rgba(148,1
   background: rgba(15,23,42,0.35); overflow:hidden;
 }
 [data-testid="stExpander"] summary { font-weight:600; font-size:13px; }
-[data-testid="stExpander"] summary:hover { color:#A5F3FC; }
+[data-testid="stExpander"] summary:hover { color:#A9C7FF; }
 [data-testid="stAlert"] {
   border-radius:12px; border:1px solid rgba(148,163,184,0.14);
   background: rgba(15,23,42,0.70);
 }
 [data-testid="stCode"] pre, code {
-  background:#0A0F1C !important; color:#A5F3FC !important; border-radius:10px;
+  background:#0A0F1C !important; color:#A9C7FF !important; border-radius:10px;
   font-family:var(--mono) !important;
 }
 [data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; }
@@ -598,19 +604,19 @@ hr { border-color: var(--hairline) !important; }
 }
 [data-baseweb="input"]:focus-within, [data-baseweb="select"] > div:focus-within,
 [data-baseweb="textarea"]:focus-within {
-  border-color: rgba(34,211,238,0.70) !important;
-  box-shadow: 0 0 0 3px rgba(34,211,238,0.10) !important;
+  border-color: rgba(70,134,243,0.70) !important;
+  box-shadow: 0 0 0 3px rgba(70,134,243,0.10) !important;
 }
 [data-baseweb="tag"] {
-  background-color: rgba(34,211,238,0.14) !important;
-  color:#A5F3FC !important; border-radius:6px !important;
+  background-color: rgba(70,134,243,0.14) !important;
+  color:#A9C7FF !important; border-radius:6px !important;
 }
 [data-testid="stFileUploader"] {
   border:1px dashed rgba(148,163,184,0.22); border-radius:12px; padding:6px;
   background: rgba(9,14,26,0.45);
 }
 [data-testid="stFileUploader"] section { background: transparent; }
-[data-testid="stFileUploader"]:hover { border-color: rgba(34,211,238,0.45); }
+[data-testid="stFileUploader"]:hover { border-color: rgba(70,134,243,0.45); }
 
 /* Date range input */
 [data-testid="stDateInputField"], [data-testid="stDateInputField"] > div {
@@ -631,33 +637,50 @@ hr { border-color: var(--hairline) !important; }
   transition: all .16s ease !important;
 }
 .stButton > button:hover, .stDownloadButton > button:hover {
-  border-color: rgba(34,211,238,0.65) !important;
-  color:#67E8F9 !important;
-  box-shadow: 0 0 0 3px rgba(34,211,238,0.10) !important;
+  border-color: rgba(70,134,243,0.65) !important;
+  color:#7FA8F8 !important;
+  box-shadow: 0 0 0 3px rgba(70,134,243,0.10) !important;
   transform: translateY(-1px);
 }
 .stButton > button[kind="primary"] {
-  background: linear-gradient(135deg, #67E8F9, #22D3EE 45%, #8B5CF6) !important;
+  background: linear-gradient(135deg, #7FA8F8, #4686F3 45%, #3B82F6) !important;
   color:#04121A !important; border:none !important;
-  box-shadow: 0 8px 22px rgba(34,211,238,0.22) !important;
+  box-shadow: 0 8px 22px rgba(70,134,243,0.22) !important;
 }
-.stButton > button[kind="primary"]:hover { box-shadow: 0 0 30px rgba(34,211,238,0.42) !important; color:#04121A !important; }
+.stButton > button[kind="primary"]:hover { box-shadow: 0 0 30px rgba(70,134,243,0.42) !important; color:#04121A !important; }
 
-/* Tabs */
-[data-baseweb="tab-list"] {
-  gap:4px; background:rgba(15,23,42,0.55); padding:4px; border-radius:10px;
+/* Tabs (Streamlit 1.67 renders [data-testid="stTab"]; older builds used
+   data-baseweb. Target both so the tab rail stays on-theme.) */
+[data-baseweb="tab-list"],
+[data-testid="stTabs"] [role="tablist"] {
+  gap:4px; background:rgba(13,27,42,0.55); padding:4px; border-radius:10px;
   border:1px solid var(--hairline);
 }
-[data-baseweb="tab"] { border-radius:8px; padding:6px 12px; }
-[data-baseweb="tab"][aria-selected="true"] { background: rgba(34,211,238,0.12); }
+[data-baseweb="tab"],
+[data-testid="stTab"] {
+  border-radius:8px;
+  padding:8px 16px;
+  font-size:12.5px;
+  letter-spacing:0.01em;
+  color:var(--muted);
+  transition:background .15s ease, color .15s ease;
+}
+[data-baseweb="tab"]:hover,
+[data-testid="stTab"]:hover { color:var(--text); background:rgba(148,163,184,0.07); }
+[data-baseweb="tab"][aria-selected="true"],
+[data-testid="stTab"][aria-selected="true"] {
+  background: rgba(70,134,243,0.12);
+  color: var(--accent);
+}
+[data-testid="stTab"][aria-selected="true"] p { color: var(--accent); font-weight:600; }
 [data-baseweb="tab-highlight"] { background-color: var(--accent) !important; }
 
 /* Scrollbars */
 ::-webkit-scrollbar { width:10px; height:10px; }
-::-webkit-scrollbar-track { background:#070B14; }
-::-webkit-scrollbar-thumb { background:#1E293B; border-radius:8px; border:2px solid #070B14; }
+::-webkit-scrollbar-track { background:#071322; }
+::-webkit-scrollbar-thumb { background:#1E293B; border-radius:8px; border:2px solid #071322; }
 ::-webkit-scrollbar-thumb:hover { background:#334155; }
-::selection { background: rgba(34,211,238,0.25); color:#F8FAFC; }
+::selection { background: rgba(70,134,243,0.25); color:#F8FAFC; }
 
 /* Subtle entrance */
 .hero, .page-intro, .kpi-card, .alert-card, .risk-row, .sev-stat, .tactic-cell {
@@ -677,6 +700,148 @@ hr { border-color: var(--hairline) !important; }
     transition-duration: .001ms !important;
   }
 }
+
+/* ============================================================
+   Domain Detail - SOC workspace
+   ============================================================ */
+
+/* ---------- Header ---------- */
+.dd-head {
+  position:relative; overflow:hidden;
+  display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between;
+  gap:18px; padding:19px 22px;
+  border:1px solid var(--stroke); border-radius:var(--radius);
+  background:
+    radial-gradient(120% 140% at 0% 0%, rgba(70,134,243,0.10), transparent 55%),
+    linear-gradient(160deg, rgba(16,28,46,0.95), rgba(9,17,31,0.96));
+  box-shadow: 0 14px 40px rgba(0,0,0,0.30), inset 0 1px 0 rgba(255,255,255,0.04);
+  margin-bottom: 14px;
+}
+.dd-head::after {
+  content:''; position:absolute; left:0; right:0; top:0; height:2px;
+  background:linear-gradient(90deg, transparent, var(--accent), transparent); opacity:.85;
+}
+.dd-head-left { display:flex; gap:14px; align-items:center; min-width:260px; }
+.dd-globe {
+  width:46px; height:46px; border-radius:13px; flex:none;
+  display:flex; align-items:center; justify-content:center;
+  background:linear-gradient(135deg, rgba(70,134,243,0.22), rgba(59,130,246,0.18));
+  border:1px solid rgba(70,134,243,0.35); color:var(--accent);
+}
+.dd-domain {
+  font-family:var(--mono); font-size:22px; font-weight:700;
+  letter-spacing:-0.01em; color:var(--text); word-break:break-all; line-height:1.25;
+}
+.dd-sub {
+  color:var(--muted); font-size:10px; letter-spacing:.16em;
+  text-transform:uppercase; margin-top:5px;
+}
+.dd-titleline { display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
+.dd-badges { display:flex; gap:7px; flex-wrap:wrap; margin-top:10px; }
+.dd-titleline .dd-badges { margin-top:0; }
+.dd-badge {
+  display:inline-flex; align-items:center; gap:6px;
+  font-family:var(--mono); font-size:9.5px; letter-spacing:.08em;
+  text-transform:uppercase; padding:4px 10px; border-radius:999px; border:1px solid;
+}
+.dd-badge .bdot { width:6px; height:6px; border-radius:50%; flex:none; }
+.dd-badge.malicious {
+  color:#FFE3E8; border-color:#ED404E; background:#8A202E;
+  box-shadow:0 3px 12px rgba(237,64,78,0.28);
+}
+.dd-badge.malicious .bdot { background:#FF8A94; }
+.dd-badge.suspicious { color:var(--high); border-color:#FB923C55; background:#FB923C14; }
+.dd-badge.medium { color:var(--medium); border-color:#FACC1555; background:#FACC1514; }
+.dd-badge.clean { color:var(--low); border-color:#34D39955; background:#34D39914; }
+.dd-badge.unknown { color:var(--muted); border-color:var(--stroke-strong); background:rgba(148,163,184,0.08); }
+.dd-meta {
+  color:var(--muted); font-size:12.5px; margin-top:7px; letter-spacing:0.01em;
+  font-variant-numeric:tabular-nums;
+}
+.dd-meta .dd-sep { color:rgba(133,158,181,0.45); margin:0 7px; }
+.dd-meta .dd-meta-k { color:#7A8CA3; font-family:var(--mono); font-size:10px;
+  letter-spacing:.10em; text-transform:uppercase; margin-right:3px; }
+
+/* ---------- Enrichment cards ---------- */
+.enrich-grid {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(205px,1fr));
+  gap:12px; margin:6px 0 4px;
+}
+.enrich-card {
+  border:1px solid var(--hairline); border-radius:13px; padding:13px 15px;
+  background:linear-gradient(160deg, rgba(18,30,48,0.72), rgba(9,16,29,0.66));
+  transition:border-color .16s ease, transform .16s ease; min-height:108px;
+}
+.enrich-card:hover { border-color:var(--accent); transform:translateY(-2px); }
+.ec-head { display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px; }
+.ec-title { font-family:var(--mono); font-size:9px; letter-spacing:.13em; text-transform:uppercase; color:var(--muted); }
+.ec-state { font-family:var(--mono); font-size:8.5px; padding:2px 7px; border-radius:999px; border:1px solid; white-space:nowrap; }
+.ec-state.ok { color:var(--low); border-color:#34D39955; background:#34D39912; }
+.ec-state.warn { color:var(--high); border-color:#FB923C55; background:#FB923C12; }
+.ec-state.bad { color:var(--critical); border-color:#FF4D6D55; background:#FF4D6D12; }
+.ec-state.off { color:var(--muted); border-color:var(--stroke-strong); background:rgba(148,163,184,0.06); }
+.ec-main { font-size:14.5px; font-weight:600; color:var(--text); line-height:1.35; }
+.ec-line { font-size:11.5px; color:#AEBECF; margin-top:4px; line-height:1.45; }
+.ec-src {
+  font-family:var(--mono); font-size:8.5px; color:var(--muted);
+  margin-top:8px; letter-spacing:.04em; text-transform:uppercase;
+}
+
+/* ---------- Intel panels ---------- */
+.intel-panel {
+  border:1px solid var(--stroke); border-radius:13px; padding:15px 17px;
+  background:linear-gradient(160deg, rgba(16,28,46,0.9), rgba(9,17,31,0.9)); height:100%;
+}
+.intel-ratio { display:flex; align-items:baseline; gap:8px; margin:6px 0 2px; }
+.intel-ratio .big { font-size:29px; font-weight:800; font-variant-numeric:tabular-nums; letter-spacing:-0.02em; }
+.intel-ratio .of { font-family:var(--mono); font-size:11.5px; color:var(--muted); }
+.kv {
+  display:flex; justify-content:space-between; gap:14px; padding:6px 0;
+  border-bottom:1px dashed var(--hairline); font-size:12.5px;
+}
+.kv:last-child { border-bottom:none; }
+.kv .k { color:var(--muted); font-family:var(--mono); font-size:10px; letter-spacing:.06em; text-transform:uppercase; }
+.kv .v { color:var(--text); text-align:right; word-break:break-word; }
+.engine-list { margin-top:4px; }
+.engine-row {
+  display:flex; justify-content:space-between; align-items:center; gap:12px;
+  padding:7px 2px; border-bottom:1px solid var(--hairline);
+}
+.engine-row:last-child { border-bottom:none; }
+.engine-name { font-size:12.5px; font-weight:500; color:var(--text); }
+.engine-verdict {
+  font-family:var(--mono); font-size:9.5px; letter-spacing:.08em;
+  text-transform:uppercase; text-align:right; white-space:nowrap;
+}
+
+/* ---------- Assessment banner ---------- */
+.assess-banner {
+  position:relative; overflow:hidden; border-radius:14px; padding:15px 18px;
+  border:1px solid; display:flex; gap:14px; align-items:flex-start; margin:4px 0 2px;
+}
+.assess-banner .ab-icon {
+  width:34px; height:34px; border-radius:10px; flex:none;
+  display:flex; align-items:center; justify-content:center; font-weight:800;
+}
+.assess-banner .ab-title { font-size:14px; font-weight:700; letter-spacing:-0.01em; }
+.assess-banner .ab-body { font-size:12.5px; line-height:1.6; color:#C3CFDE; margin-top:4px; }
+.assess-critical { border-color:#FF4D6D55; background:linear-gradient(100deg, rgba(255,77,109,0.14), rgba(255,77,109,0.03)); }
+.assess-critical .ab-icon { background:rgba(255,77,109,0.16); color:var(--critical); }
+.assess-critical .ab-title { color:#FF8AA0; }
+.assess-high { border-color:#FB923C55; background:linear-gradient(100deg, rgba(251,146,60,0.13), rgba(251,146,60,0.03)); }
+.assess-high .ab-icon { background:rgba(251,146,60,0.16); color:var(--high); }
+.assess-high .ab-title { color:#FDBA7C; }
+.assess-medium { border-color:#FACC1555; background:linear-gradient(100deg, rgba(250,204,21,0.11), rgba(250,204,21,0.02)); }
+.assess-medium .ab-icon { background:rgba(250,204,21,0.16); color:var(--medium); }
+.assess-medium .ab-title { color:#F5D76E; }
+.assess-low, .assess-clean { border-color:#34D39955; background:linear-gradient(100deg, rgba(52,211,153,0.10), rgba(52,211,153,0.02)); }
+.assess-low .ab-icon, .assess-clean .ab-icon { background:rgba(52,211,153,0.16); color:var(--low); }
+.assess-low .ab-title, .assess-clean .ab-title { color:#6EE7B7; }
+
+/* ---------- Domain info ---------- */
+.info-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(230px,1fr)); gap:0 26px; }
+.dd-note { font-family:var(--mono); font-size:9px; color:var(--muted); margin-top:9px; letter-spacing:.03em; }
+.dd-section-gap { height: 6px; }
 </style>
 """
 
@@ -1105,16 +1270,13 @@ def check_upload_size(data: bytes, config=None) -> None:
 
 def _alert_matches_domain(row: pd.Series, selected: str) -> bool:
     """F7 fix: match the selected registrable domain against every stored
-    query name, not only the raw ``domain`` string."""
-    candidates = set()
-    for part in str(row.get("domain", "")).split(";"):
-        part = part.strip()
-        if part:
-            candidates.add(part)
-            candidates.add(split_domain(part)[1] or part)
-    if row.get("registrable_domain"):
-        candidates.add(str(row["registrable_domain"]))
-    return selected in candidates
+    query name, not only the raw ``domain`` string.
+
+    Delegates to ``domain_intel.alert_matches_domain`` so the dashboard and the
+    Domain Detail analytics share one implementation.
+    """
+    from domain_intel import alert_matches_domain
+    return alert_matches_domain(row, selected)
 
 
 # ---------------------------------------------------------------------------
@@ -1126,7 +1288,7 @@ def _alt_theme(chart):
         chart
         .configure_view(strokeWidth=0)
         .configure_axis(
-            labelColor="#A9B4C5", titleColor=MUTED,
+            labelColor="#AEBECF", titleColor=MUTED,
             gridColor="rgba(148,163,184,0.10)",
             domainColor="rgba(148,163,184,0.18)",
             tickColor="rgba(148,163,184,0.18)",
@@ -1135,7 +1297,7 @@ def _alt_theme(chart):
             labelPadding=6, titlePadding=8,
         )
         .configure_legend(
-            labelColor="#A9B4C5", titleColor=MUTED,
+            labelColor="#AEBECF", titleColor=MUTED,
             labelFont="Inter", titleFont="Inter",
             labelFontSize=11, symbolType="circle", symbolSize=90,
         )
@@ -1168,9 +1330,9 @@ def chart_timeseries(raw_df: pd.DataFrame) -> None:
         color=alt.Gradient(
             gradient="linear",
             stops=[
-                alt.GradientStop(color="rgba(34,211,238,0.38)", offset=0),
-                alt.GradientStop(color="rgba(139,92,246,0.10)", offset=0.6),
-                alt.GradientStop(color="rgba(34,211,238,0.01)", offset=1),
+                alt.GradientStop(color="rgba(70,134,243,0.38)", offset=0),
+                alt.GradientStop(color="rgba(59,130,246,0.10)", offset=0.6),
+                alt.GradientStop(color="rgba(70,134,243,0.01)", offset=1),
             ],
             x1=1, x2=1, y1=1, y2=0,
         ),
@@ -1212,7 +1374,7 @@ def chart_barh(series: pd.Series, color: str = ACCENT, height: int = 300,
         opacity=alt.condition(hover, alt.value(1.0), alt.value(0.9)),
     ).add_params(hover)
     labels = base.mark_text(
-        align="left", dx=6, color="#A9B4C5", font="JetBrains Mono", fontSize=10,
+        align="left", dx=6, color="#AEBECF", font="JetBrains Mono", fontSize=10,
     ).encode(text=alt.Text("value:Q", format=","))
     chart = _alt_theme((bars + labels).properties(height=height))
     st.altair_chart(chart, width="stretch", theme=None)
@@ -1250,21 +1412,21 @@ def chart_host_heatmap(raw_df: pd.DataFrame, top_n: int = 14) -> None:
     height = max(230, 46 + len(hosts) * 21)
 
     chart = alt.Chart(grid).mark_rect(
-        cornerRadius=1.5, stroke="#070B14", strokeWidth=1,
+        cornerRadius=1.5, stroke="#071322", strokeWidth=1,
     ).encode(
         x=alt.X("hour:T", title=None,
                 scale=alt.Scale(domain=list(limits)),
                 axis=alt.Axis(format="%H:%M", labelAngle=0, tickCount=8, grid=False,
-                              labelFontSize=10, labelColor="#8391A6")),
+                              labelFontSize=10, labelColor="#8899AE")),
         y=alt.Y("src_ip:N", title=None, sort=hosts,
-                axis=alt.Axis(labelLimit=130, labelFontSize=10, labelColor="#A9B4C5",
+                axis=alt.Axis(labelLimit=130, labelFontSize=10, labelColor="#AEBECF",
                               tickSize=0, domain=False)),
         color=alt.Color(
             "queries:Q", title="queries",
             scale=alt.Scale(type="sqrt", domainMin=0,
-                            range=["#0B1A2A", "#0E7490", "#22D3EE", "#A5F3FC"]),
+                            range=["#0B1A2A", "#0E7490", "#4686F3", "#A9C7FF"]),
             legend=alt.Legend(orient="top", gradientLength=180, titleFontSize=10,
-                              labelFontSize=10, titleColor=MUTED, labelColor="#A9B4C5"),
+                              labelFontSize=10, titleColor=MUTED, labelColor="#AEBECF"),
         ),
         tooltip=[
             alt.Tooltip("src_ip:N", title="Host"),
@@ -1586,10 +1748,828 @@ def render_alerts(alerts_df: pd.DataFrame, suppressed_count: int = 0):
     )
 
 
-def render_domain_detail(raw_df: pd.DataFrame, alerts_df: pd.DataFrame):
+# ---------------------------------------------------------------------------
+# Domain Detail - reusable SOC components
+# ---------------------------------------------------------------------------
+
+_BADGE_TONE = {
+    "malicious": "malicious", "critical": "malicious",
+    "suspicious": "suspicious", "high": "suspicious",
+    "medium": "medium",
+    "clean": "clean", "low": "clean",
+}
+_BADGE_LABEL = {
+    "malicious": "Malicious", "critical": "Critical",
+    "suspicious": "Suspicious", "high": "High",
+    "medium": "Medium",
+    "clean": "Clean", "low": "Low",
+}
+_VERDICT_COLOR = {
+    "malicious": SEV["Critical"],
+    "suspicious": SEV["High"],
+    "clean": ACCENT_3,
+    "unknown": MUTED,
+}
+
+_RECORD_COLORS = {
+    "A": ACCENT,
+    "AAAA": ACCENT_2,
+    "MX": "#7FA8F8",
+    "TXT": SEV["Medium"],
+    "NS": ACCENT_3,
+    "CNAME": SEV["High"],
+    "PTR": MUTED,
+    "SOA": "#A78BFA",
+    "SRV": "#F472B6",
+}
+
+
+def _fmt_ts(value, fmt: str = "%b %d, %Y %H:%M") -> str:
+    if value is None:
+        return "\u2014"
+    try:
+        ts = pd.Timestamp(value)
+    except (ValueError, TypeError):
+        return "\u2014"
+    if pd.isna(ts):
+        return "\u2014"
+    return ts.strftime(fmt)
+
+
+def _fmt_num(value) -> str:
+    try:
+        return f"{int(value):,}"
+    except (TypeError, ValueError):
+        return "\u2014"
+
+
+def threat_badge(label: str, tone: str | None = None,
+                 text: str | None = None) -> str:
+    """Reusable threat-status pill. ``tone`` wins over ``label`` if both given."""
+    key = str(tone or label or "").strip().lower()
+    css = _BADGE_TONE.get(key, "unknown")
+    body = text or _BADGE_LABEL.get(key, str(label))
+    return (
+        f'<span class="dd-badge {css}">'
+        f'<span class="bdot" style="background:currentColor"></span>'
+        f'{_esc(body)}</span>'
+    )
+
+
+def metric_row(items) -> None:
+    """Reusable metric-card row (delegates to the shared KPI card renderer)."""
+    kpi_row(items)
+
+
+def domain_header(stats: dict, vt_result: dict | None = None,
+                  is_demo: bool = False) -> None:
+    """Domain identity header: title + badges inline, then the metric meta line."""
+    badge_parts = []
+    if stats.get("max_severity"):
+        badge_parts.append(threat_badge(stats["max_severity"]))
+    elif stats.get("alerts"):
+        badge_parts.append(threat_badge("low"))
+    else:
+        badge_parts.append(threat_badge("No findings", tone="unknown"))
+
+    verdict = (vt_result or {}).get("verdict")
+    if vt_result and vt_result.get("status") == "ok" and verdict in ("malicious", "suspicious"):
+        badge_parts.append(threat_badge(verdict, text=f"{verdict.title()} (VirusTotal)"))
+    elif not (vt_result or {}).get("status") == "ok":
+        badge_parts.append(threat_badge("VT unknown", tone="unknown"))
+
+    # Always make the dataset origin explicit so synthetic demo data is never
+    # confused with real captured traffic or live intelligence.
+    badge_parts.append(threat_badge("synthetic demo data", tone="unknown")
+                       if is_demo else threat_badge("uploaded log", tone="unknown"))
+
+    meta_items = [
+        ("First Seen", _fmt_ts(stats.get("first_seen"), "%Y-%m-%d %H:%M:%S")),
+        ("Last Seen", _fmt_ts(stats.get("last_seen"), "%Y-%m-%d %H:%M:%S")),
+        ("Queries", _fmt_num(stats.get("total_queries"))),
+        ("Hosts", _fmt_num(stats.get("hosts"))),
+    ]
+    meta_html = ' <span class="dd-sep">|</span> '.join(
+        f'<span class="dd-meta-item"><span class="dd-meta-k">{_esc(k)}:</span> {_esc(v)}</span>'
+        for k, v in meta_items
+    )
+
+    st.markdown(f"""
+<div class="dd-head">
+  <div class="dd-head-left">
+    <div class="dd-globe">{svg_icon("globe", 23, ACCENT)}</div>
+    <div>
+      <div class="dd-titleline">
+        <span class="dd-domain">{_esc(stats.get("domain", ""))}</span>
+        <span class="dd-badges">{''.join(badge_parts)}</span>
+      </div>
+      <div class="dd-meta">{meta_html}</div>
+    </div>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+
+def enrichment_card(title: str, state: str, tone: str, main: str,
+                    lines: list[str] | None = None, source: str = "") -> str:
+    """One reusable enrichment-summary card."""
+    lines_html = "".join(f'<div class="ec-line">{_esc(line)}</div>'
+                         for line in (lines or []))
+    src_html = f'<div class="ec-src">{_esc(source)}</div>' if source else ""
+    return f"""
+<div class="enrich-card">
+  <div class="ec-head">
+    <span class="ec-title">{_esc(title)}</span>
+    <span class="ec-state {tone}">{_esc(state)}</span>
+  </div>
+  <div class="ec-main">{_esc(main)}</div>
+  {lines_html}
+  {src_html}
+</div>
+"""
+
+
+def enrichment_grid(cards: list[str]) -> None:
+    st.markdown(f'<div class="enrich-grid">{"".join(cards)}</div>',
+                unsafe_allow_html=True)
+
+
+def assessment_banner(assessment: dict) -> None:
+    """Security assessment banner built from real detector/risk/VT inputs."""
+    level = assessment.get("level", "clean")
+    icons = {"critical": "!", "high": "!", "medium": "i",
+             "low": "\u2713", "clean": "\u2713"}
+    st.markdown(f"""
+<div class="assess-banner assess-{level}">
+  <div class="ab-icon">{icons.get(level, 'i')}</div>
+  <div>
+    <div class="ab-title">{_esc(assessment.get('headline', ''))}</div>
+    <div class="ab-body">{_esc(assessment.get('body', ''))}</div>
+  </div>
+</div>
+""", unsafe_allow_html=True)
+
+
+def detection_table(vt_result: dict, key: str = "engines") -> None:
+    """Render the real VirusTotal engine verdicts - never fabricated."""
+    engines = (vt_result or {}).get("engines") or []
+    if not engines:
+        st.info("No engine results available.")
+        return
+    frame = pd.DataFrame(engines).rename(columns={
+        "engine": "Engine", "category": "Verdict",
+        "result": "Result", "method": "Method",
+    })
+    hide_clean = st.toggle("Hide engines that did not detect anything",
+                           value=False, key=f"{key}_hide_clean")
+    if hide_clean:
+        frame = frame[frame["Verdict"].isin(["malicious", "suspicious"])]
+        if frame.empty:
+            st.caption("No engine flagged this indicator.")
+            return
+    st.dataframe(
+        frame, width="stretch", hide_index=True, height=320,
+        column_config={
+            "Engine": st.column_config.TextColumn("Engine", width="medium"),
+            "Verdict": st.column_config.TextColumn("Verdict", width="small"),
+            "Result": st.column_config.TextColumn("Result", width="medium"),
+            "Method": st.column_config.TextColumn("Method", width="small"),
+        },
+    )
+
+
+def _vt_status_pill(connected: bool) -> str:
+    if connected:
+        return '<span class="ec-state ok">integrated</span>'
+    return '<span class="ec-state off">not connected</span>'
+
+
+def _vt_summary_panel(vt_result: dict, vt_status: dict, domain: str) -> None:
+    """Left-hand VirusTotal analysis panel (markup only)."""
+    connected = bool(vt_status.get("connected"))
+    verdict = (vt_result or {}).get("verdict", "unknown")
+    color = _VERDICT_COLOR.get(verdict, MUTED)
+
+    if not connected:
+        st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">VirusTotal Analysis</span>{_vt_status_pill(False)}</div>
+  <div class="ec-main" style="margin-top:6px;">VirusTotal integration not connected.</div>
+  <div class="ec-line">{_esc(vt_status.get('detail', ''))}</div>
+  <div class="ec-src">source: virustotal &middot; not queried</div>
+</div>
+""", unsafe_allow_html=True)
+        return
+
+    ratio = (vt_result or {}).get("ratio", "0/0")
+    categories = (vt_result or {}).get("categories") or []
+    reputation = (vt_result or {}).get("reputation")
+    last = (vt_result or {}).get("last_analysis_date")
+    last_fmt = _fmt_ts(last) if last else "\u2014"
+    if isinstance(last, (int, float)) and last:
+        last_fmt = _fmt_ts(pd.Timestamp(int(last), unit="s", tz="UTC"))
+    status = (vt_result or {}).get("status")
+
+    if status != "ok":
+        message = (vt_result or {}).get("reason", "No VirusTotal data.")
+        st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">VirusTotal Analysis</span>{_vt_status_pill(True)}</div>
+  <div class="ec-main" style="margin-top:6px;">No data returned</div>
+  <div class="ec-line">{_esc(message)}</div>
+  <div class="ec-src">source: virustotal &middot; status {_esc(status or 'unknown')}</div>
+</div>
+""", unsafe_allow_html=True)
+        return
+
+    st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">VirusTotal Analysis</span>{_vt_status_pill(True)}</div>
+  <div class="ec-line" style="margin-top:2px;">Reputation and threat intelligence from VirusTotal.</div>
+  <div class="intel-ratio">
+    <span class="big" style="color:{color}">{_esc(ratio)}</span>
+    <span class="of">engines flagged</span>
+  </div>
+  <div class="kv"><span class="k">Verdict</span><span class="v" style="color:{color}">{_esc(verdict.title())}</span></div>
+  <div class="kv"><span class="k">Category</span><span class="v">{_esc(', '.join(categories[:3]) if categories else 'none reported')}</span></div>
+  <div class="kv"><span class="k">Community score</span><span class="v">{_esc(reputation if reputation is not None else '\u2014')}</span></div>
+  <div class="kv"><span class="k">Last analysis</span><span class="v">{_esc(last_fmt)}</span></div>
+  <div class="ec-src">source: virustotal &middot; cached {_esc(str((vt_result or {}).get('cached', False)).lower())}</div>
+</div>
+""", unsafe_allow_html=True)
+
+
+def _engine_top_panel(vt_result: dict, vt_status: dict) -> None:
+    """Middle column: the most relevant engine verdicts as a compact list."""
+    connected = bool(vt_status.get("connected"))
+    result = vt_result or {}
+
+    if not connected:
+        st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">Detection Engines (Top 5)</span>{_vt_status_pill(False)}</div>
+  <div class="ec-main" style="margin-top:6px;">VirusTotal integration not connected.</div>
+  <div class="ec-line">{_esc(vt_status.get('detail', ''))}</div>
+</div>
+""", unsafe_allow_html=True)
+        return
+
+    status = result.get("status")
+    if status and status != "ok":
+        message = result.get("reason", "No VirusTotal data.")
+        st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">Detection Engines (Top 5)</span>{_vt_status_pill(True)}</div>
+  <div class="ec-main" style="margin-top:6px;">No data returned</div>
+  <div class="ec-line">{_esc(message)}</div>
+  <div class="ec-src">source: virustotal &middot; status {_esc(status)}</div>
+</div>
+""", unsafe_allow_html=True)
+        return
+
+    engines = list(result.get("engines") or []) if status == "ok" else []
+    severity_rank = {"malicious": 0, "suspicious": 1, "timeout": 2}
+    engines.sort(key=lambda e: (
+        severity_rank.get(str(e.get("category", "")).lower(), 3),
+        str(e.get("engine", "")).lower(),
+    ))
+    flagged = [e for e in engines
+               if str(e.get("category", "")).lower() in ("malicious", "suspicious")]
+    shown = (flagged or engines)[:5]
+    total = result.get("total_engines", 0) or len(engines)
+    last_checked = result.get("last_checked")
+    last_fmt = _fmt_ts(last_checked) if last_checked else "\u2014"
+
+    rows = []
+    for e in shown:
+        category = str(e.get("category", "")).lower()
+        color = _VERDICT_COLOR.get(category, MUTED)
+        label = e.get("result") or e.get("category") or "unknown"
+        rows.append(
+            f'<div class="engine-row">'
+            f'<span class="engine-name">{_esc(e.get("engine", ""))}</span>'
+            f'<span class="engine-verdict" style="color:{color}">{_esc(label)}</span>'
+            f'</div>'
+        )
+
+    footer = (
+        f"showing {len(shown)} of {_fmt_num(total)} engines"
+        if flagged else "no engines flagged this indicator"
+    )
+    st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">Detection Engines (Top 5)</span></div>
+  <div class="ec-line" style="margin-top:2px;">Last checked: {_esc(last_fmt)}</div>
+  <div class="engine-list">{''.join(rows) if rows else '<div class="ec-line">No engine results available.</div>'}</div>
+  <div class="ec-src">{_esc(footer)} &middot; full list in Threat Intelligence</div>
+</div>
+""", unsafe_allow_html=True)
+
+
+def _domain_actions_menu(domain: str, stats: dict, alerts: pd.DataFrame,
+                         rdap: dict | None, vt_result: dict) -> None:
+    """Contents of the analyst Actions popover (copy / export JSON)."""
+    st.markdown("**Copy domain**")
+    st.code(domain, language=None)
+
+    st.markdown("**Export domain information**")
+    payload = {
+        "domain": domain,
+        "generated_at": pd.Timestamp.now("UTC").isoformat(),
+        "stats": {k: (str(v) if isinstance(v, (pd.Timestamp,)) else v)
+                  for k, v in stats.items()},
+        "rdap": rdap,
+        "virustotal": {k: vt_result.get(k) for k in
+                       ("status", "verdict", "ratio", "categories",
+                        "reputation", "last_analysis_date", "fetched_at")},
+        "alerts": alerts[[c for c in
+                          ("alert_id", "timestamp", "detector", "severity_label",
+                           "src_ip", "domain", "reason")
+                          if c in alerts.columns]].astype(str).to_dict("records"),
+    }
+    st.download_button(
+        "Download JSON", data=json.dumps(payload, indent=2, default=str),
+        file_name=f"{domain.replace('.', '_')}_domain.json",
+        mime="application/json", width="stretch",
+    )
+
+
+def _blocklist_review_block(domain: str, alerts: pd.DataFrame, cfg) -> None:
+    """Review gate + exports for adding a domain to the blocklist.
+
+    Delegates to the shared export pipeline (``export_blocklist`` /
+    ``export_rpz``) so the explicit-review requirement, severity policy and
+    allowlist protections are always enforced - nothing is ever auto-blocked.
+    """
+    from common import is_allowlisted
+    if is_allowlisted(domain, cfg.allowlists.domains):
+        st.warning("This domain is allowlisted; blocking exports are disabled.")
+        return
+    reviewed = st.checkbox(
+        "I have reviewed this domain and want it blocked",
+        key=f"bl_review::{domain}",
+    )
+    if not reviewed:
+        st.caption("Review is required before any blocklist export.")
+        return
+
+    eligible = export_blocklist(alerts, cfg) if not alerts.empty else ""
+    rpz = ""
+    if not alerts.empty:
+        try:
+            rpz = export_rpz(alerts, cfg, approved=True)
+        except ReviewRequired:
+            rpz = ""
+    if eligible.strip():
+        st.download_button(
+            "Download blocklist entry", eligible,
+            file_name=f"{domain.replace('.', '_')}_blocklist.txt",
+            mime="text/plain", width="stretch",
+        )
+    else:
+        st.caption(
+            f"No eligible blocklist entry: alerts are below the "
+            f"severity policy threshold ({cfg.export.min_score:.0f}) "
+            f"or the domain is allowlisted."
+        )
+    if rpz.strip():
+        st.download_button(
+            "Download RPZ zone", rpz,
+            file_name=f"{domain.replace('.', '_')}_rpz.zone",
+            mime="text/plain", width="stretch",
+        )
+
+
+def _assessment_action_row(domain: str, stats: dict, vt_result: dict,
+                           alerts: pd.DataFrame, cfg) -> None:
+    """Assessment banner with the analyst Add-to-Blocklist gate beside it."""
+    from common import is_allowlisted
+    banner_col, action_col = st.columns([0.84, 0.16], gap="small",
+                                        vertical_alignment="center")
+    with banner_col:
+        assessment_banner(build_assessment(stats, vt_result))
+    with action_col:
+        if is_allowlisted(domain, cfg.allowlists.domains):
+            st.caption("Allowlisted - blocking exports are disabled.")
+        else:
+            with st.popover("Add to Blocklist", width="stretch"):
+                _blocklist_review_block(domain, alerts, cfg)
+
+
+def _domain_info_panel(domain: str, stats: dict, rdap: dict | None,
+                       rdap_enabled: bool, cfg) -> None:
+    """Registration facts from RDAP; never a fabricated WHOIS response."""
+    if rdap and rdap.get("status") not in ("not_found", "error"):
+        registrar = rdap.get("registrar") or "\u2014"
+        registered = _fmt_ts(rdap.get("registered"), "%b %d, %Y")
+        expiration = _fmt_ts(rdap.get("expiration"), "%b %d, %Y")
+        age = rdap.get("age_days")
+        age_text = f"{age:,.0f} days" if isinstance(age, (int, float)) else "\u2014"
+    else:
+        registrar = expiration = "\u2014"
+        registered = "\u2014"
+        age_text = "\u2014"
+
+    note = (
+        "source: rdap.org (live lookup enabled)" if rdap_enabled
+        else "source: RDAP disabled (offline mode) \u2014 enable the toggle to query"
+    )
+    rdap_link = f"https://rdap.org/domain/{domain}"
+
+    st.markdown(f"""
+<div class="info-grid">
+  <div>
+    <div class="kv"><span class="k">Domain</span><span class="v">{_esc(domain)}</span></div>
+    <div class="kv"><span class="k">Registrar</span><span class="v">{_esc(registrar)}</span></div>
+    <div class="kv"><span class="k">Registered on</span><span class="v">{_esc(registered)}</span></div>
+  </div>
+  <div>
+    <div class="kv"><span class="k">Expires on</span><span class="v">{_esc(expiration)}</span></div>
+    <div class="kv"><span class="k">Age</span><span class="v">{_esc(age_text)}</span></div>
+    <div class="kv"><span class="k">WHOIS</span><span class="v"><a href="{rdap_link}" target="_blank">View WHOIS</a></span></div>
+  </div>
+</div>
+<div class="dd-note">{_esc(note)}</div>
+""", unsafe_allow_html=True)
+
+
+def _intel_cards(domain: str, stats: dict, vt_result: dict, rdap: dict | None,
+                 rdap_enabled: bool, geo: dict, related: pd.DataFrame,
+                 intel_hits: set[str]) -> list[str]:
+    """The five enrichment-summary cards required by the SOC layout."""
+
+    # 1. VirusTotal
+    if (vt_result or {}).get("status") == "ok":
+        verdict = str(vt_result.get("verdict", "unknown")).title()
+        vt_card = enrichment_card(
+            "VirusTotal", verdict, "ok" if verdict.lower() == "clean" else "warn",
+            f"{vt_result.get('ratio', '0/0')} engines flagged",
+            [f"{vt_result.get('malicious', 0)} malicious, "
+             f"{vt_result.get('suspicious', 0)} suspicious"],
+            f"source: virustotal &middot; {_fmt_ts(vt_result.get('fetched_at'))}",
+        )
+    elif (vt_result or {}).get("status") == "unavailable":
+        vt_card = enrichment_card(
+            "VirusTotal", "not connected", "off",
+            "VirusTotal integration not connected.",
+            ["Enable it in config.yaml and set the API key."],
+            "source: virustotal &middot; disabled",
+        )
+    else:
+        vt_card = enrichment_card(
+            "VirusTotal", "no data", "off", "No VirusTotal record",
+            [str(vt_result.get("reason", ""))], "source: virustotal",
+        )
+
+    # 2. WHOIS / RDAP
+    if rdap and rdap.get("registrar"):
+        rdap_card = enrichment_card(
+            "WHOIS / RDAP", "available", "ok",
+            str(rdap.get("registrar")),
+            [f"registered {_fmt_ts(rdap.get('registered'), '%b %d, %Y')}",
+             f"age {rdap.get('age_days', 0):,.0f} days"
+             if isinstance(rdap.get("age_days"), (int, float)) else "age unknown"],
+            "source: rdap.org",
+        )
+    else:
+        rdap_card = enrichment_card(
+            "WHOIS / RDAP", "unavailable", "off",
+            "No registration data" if rdap_enabled else "RDAP offline",
+            ["Enable live RDAP lookup in the Domain Information panel."],
+            "source: rdap.org",
+        )
+
+    # 3. GeoIP
+    if geo and geo.get("status") == "ok":
+        geo_card = enrichment_card(
+            "GeoIP", "available", "ok",
+            str(geo.get("country") or "unknown"),
+            [str(geo.get("org") or geo.get("city") or "")],
+            f"source: geoip &middot; {_fmt_ts(geo.get('fetched_at'))}",
+        )
+    else:
+        geo_card = enrichment_card(
+            "GeoIP", "unavailable", "off", "No local GeoIP database",
+            ["Configure enrichment.geoip.database_path."], "source: geoip",
+        )
+
+    # 4. Related domains
+    if related is not None and not related.empty:
+        top = ", ".join(related["registrable_domain"].head(2).tolist())
+        rel_card = enrichment_card(
+            "Related Domains", f"{len(related)} found", "warn",
+            top, ["sharing observed response IPs"],
+            "source: local DNS observations",
+        )
+    else:
+        rel_card = enrichment_card(
+            "Related Domains", "none", "off", "No shared infrastructure",
+            ["No other domain resolved to the same IPs."],
+            "source: local DNS observations",
+        )
+
+    # 5. Threat intelligence report
+    if domain in intel_hits:
+        intel_card = enrichment_card(
+            "Threat Intel Report", "match", "bad", "Listed in local intel",
+            ["Corroborating evidence only; not a sole verdict."],
+            "source: local intel files",
+        )
+    elif intel_hits:
+        intel_card = enrichment_card(
+            "Threat Intel Report", "no match", "ok", "Not in local intel",
+            [f"{len(intel_hits):,} indicators loaded"],
+            "source: local intel files",
+        )
+    else:
+        intel_card = enrichment_card(
+            "Threat Intel Report", "unavailable", "off", "No intel files loaded",
+            ["Set enrichment.intel_files in config.yaml."],
+            "source: local intel files",
+        )
+
+    return [vt_card, rdap_card, geo_card, rel_card, intel_card]
+
+
+def _query_charts(grp: pd.DataFrame, breakdown: dict) -> None:
+    """Reusable query-analysis charts (Altair, real selected-domain data)."""
+    if grp.empty:
+        st.info("No queries for this domain in the selected range.")
+        return
+
+    chart_timeseries(grp)
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        panel_title("Record types", "query type distribution")
+        chart_donut(breakdown["record_types"], _RECORD_COLORS, height=250)
+    with right:
+        panel_title("Response codes", "resolution outcomes")
+        chart_donut(breakdown["responses"], RESP_COLORS, height=250)
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        panel_title("Top source hosts", "by query volume")
+        chart_barh(breakdown["source_ips"].head(10), color=ACCENT, height=280)
+    with right:
+        panel_title("Most-queried names", "fully-qualified")
+        top = top_subdomains(grp, grp["registrable_domain"].iloc[0], limit=10)
+        if top.empty:
+            st.info("No query names recorded.")
+        else:
+            chart_barh(
+                top.set_index("query_name")["queries"], color=ACCENT_2, height=280,
+            )
+
+
+def _host_table(hosts: pd.DataFrame) -> None:
+    """Reusable related-hosts table."""
+    if hosts.empty:
+        st.info("No hosts observed querying this domain.")
+        return
+    view = hosts.rename(columns={
+        "src_ip": "Source IP", "queries": "Queries", "first_seen": "First seen",
+        "last_seen": "Last seen", "n_alerts": "Alerts",
+        "max_severity": "Max severity", "risk_score": "Risk",
+        "detectors": "Detectors",
+    })
+    st.dataframe(
+        view, width="stretch", hide_index=True,
+        column_config={
+            "Source IP": st.column_config.TextColumn("Source IP", width="small"),
+            "Queries": st.column_config.NumberColumn("Queries", format="%d", width="small"),
+            "First seen": st.column_config.DatetimeColumn("First seen", format="MMM DD, HH:mm"),
+            "Last seen": st.column_config.DatetimeColumn("Last seen", format="MMM DD, HH:mm"),
+            "Alerts": st.column_config.NumberColumn("Alerts", format="%d", width="small"),
+            "Max severity": st.column_config.TextColumn("Max severity", width="small"),
+            "Risk": st.column_config.ProgressColumn("Risk", min_value=0, max_value=100, format="%d"),
+            "Detectors": st.column_config.TextColumn("Detectors", width="large"),
+        },
+    )
+
+
+def _go_to_host_investigation(src_ip: str) -> None:
+    # The nav radio is a widget; its state cannot be assigned after it has been
+    # instantiated in this run. Queue a redirect that ``main()`` applies before
+    # creating the radio on the next run.
+    st.session_state["focus_host"] = src_ip
+    st.session_state["nav_redirect"] = "Host Investigation"
+    st.rerun()
+
+
+def _domain_tab_overview(domain: str, stats: dict, vt_result: dict,
+                         vt_status: dict, rdap: dict | None,
+                         allow_rdap: bool, cfg) -> None:
+    """Overview top row, matching the SOC mock: VT | engines | domain info."""
+    vt_col, eng_col, info_col = st.columns([1.06, 0.97, 0.97], gap="large")
+    with vt_col:
+        _vt_summary_panel(vt_result, vt_status, domain)
+    with eng_col:
+        _engine_top_panel(vt_result, vt_status)
+    with info_col:
+        _domain_info_panel(domain, stats, rdap, allow_rdap, cfg)
+
+    holder = st.empty()
+    if vt_status.get("connected"):
+        if holder.button("Recheck VirusTotal", key=f"vt_recheck::{domain}"):
+            st.session_state[f"vt_domain::{domain}"] = \
+                VirusTotal(get_config()).lookup_domain(domain, force=True)
+            st.rerun()
+
+
+def _domain_tab_queries(grp: pd.DataFrame, breakdown: dict) -> None:
+    total = int(len(grp))
+    if total == 0:
+        st.info("No queries for this domain in the selected range.")
+        return
+    nx_rate = 0.0
+    if "response_code" in grp.columns:
+        nx_rate = float((grp["response_code"] == "NXDOMAIN").mean() * 100)
+    metric_row([
+        dict(label="Total queries", value=f"{total:,}", sub="selected domain",
+             accent=ACCENT, icon="\U0001F4E1"),
+        dict(label="Record types", value=f"{breakdown['record_types'].shape[0]:,}",
+             sub="distinct qtypes", accent=ACCENT_2, icon="\U0001F5C2"),
+        dict(label="NXDOMAIN rate", value=f"{nx_rate:.0f}%",
+             sub="failed resolutions",
+             accent=SEV["Critical"] if nx_rate > 20 else ACCENT_3, icon="\u26A0"),
+        dict(label="Query names", value=f"{breakdown['query_names'].shape[0]:,}",
+             sub="unique FQDNs", accent=ACCENT_3, icon="\U0001F517"),
+    ])
+    first_seen = grp["timestamp"].min() if "timestamp" in grp.columns else None
+    last_seen = grp["timestamp"].max() if "timestamp" in grp.columns else None
+    st.markdown(
+        f'<div class="dd-note">first seen {_esc(_fmt_ts(first_seen))} '
+        f'&middot; last seen {_esc(_fmt_ts(last_seen))} '
+        f'&middot; source: local DNS events</div>',
+        unsafe_allow_html=True,
+    )
+
+    _query_charts(grp, breakdown)
+
+    left, right = st.columns(2, gap="large")
+    with left:
+        panel_title("Top queried subdomains", "real observations")
+        top = top_subdomains(grp, grp["registrable_domain"].iloc[0], limit=12)
+        if top.empty:
+            st.info("No query names recorded.")
+        else:
+            st.dataframe(
+                top.rename(columns={"query_name": "Query name", "queries": "Queries",
+                                    "hosts": "Hosts"}),
+                width="stretch", hide_index=True,
+                column_config={
+                    "Query name": st.column_config.TextColumn("Query name", width="large"),
+                    "Queries": st.column_config.NumberColumn("Queries", format="%d"),
+                    "Hosts": st.column_config.NumberColumn("Hosts", format="%d"),
+                },
+            )
+    with right:
+        panel_title("Response IPs", "answers observed")
+        ips = response_ip_summary(grp, grp["registrable_domain"].iloc[0], limit=12)
+        if ips.empty:
+            st.info("No response IPs recorded.")
+        else:
+            st.dataframe(
+                ips.rename(columns={"response_ip": "Answer IP", "queries": "Queries",
+                                    "hosts": "Hosts", "first_seen": "First seen",
+                                    "last_seen": "Last seen"}),
+                width="stretch", hide_index=True,
+                column_config={
+                    "Answer IP": st.column_config.TextColumn("Answer IP", width="medium"),
+                    "Queries": st.column_config.NumberColumn("Queries", format="%d"),
+                    "Hosts": st.column_config.NumberColumn("Hosts", format="%d"),
+                    "First seen": st.column_config.DatetimeColumn("First seen", format="MMM DD, HH:mm"),
+                    "Last seen": st.column_config.DatetimeColumn("Last seen", format="MMM DD, HH:mm"),
+                },
+            )
+
+    section("Query history", "chronological events")
+    with st.container(border=True):
+        st.dataframe(
+            grp.sort_values("timestamp")[
+                ["timestamp", "src_ip", "query_name", "query_type",
+                 "response_code", "response_ip", "ttl"]
+            ].rename(columns={
+                "timestamp": "Timestamp", "src_ip": "Source IP",
+                "query_name": "Query name", "query_type": "Type",
+                "response_code": "Response", "response_ip": "Answer IP", "ttl": "TTL",
+            }),
+            width="stretch", hide_index=True,
+            column_config={
+                "Timestamp": st.column_config.DatetimeColumn("Timestamp", format="MMM DD, HH:mm:ss"),
+                "Source IP": st.column_config.TextColumn("Source IP", width="small"),
+                "Query name": st.column_config.TextColumn("Query name", width="large"),
+                "Type": st.column_config.TextColumn("Type", width="small"),
+                "Response": st.column_config.TextColumn("Response", width="small"),
+                "Answer IP": st.column_config.TextColumn("Answer IP", width="medium"),
+                "TTL": st.column_config.NumberColumn("TTL", format="%d", width="small"),
+            },
+        )
+
+
+def _domain_tab_hosts(hosts: pd.DataFrame) -> None:
+    _host_table(hosts)
+    if hosts.empty:
+        return
+
+    flagged = hosts[hosts["n_alerts"] > 0]
+    st.markdown('<div class="dd-section-gap"></div>', unsafe_allow_html=True)
+    if flagged.empty:
+        st.caption("No host raised an alert for this domain, so there is "
+                   "nothing to open in Host Investigation.")
+        return
+    choice = st.selectbox("Inspect a flagged host", flagged["src_ip"].tolist(),
+                          key="dd_host_choice")
+    if st.button("Open Host Investigation", width="content"):
+        _go_to_host_investigation(choice)
+
+
+def _domain_tab_intel(domain: str, vt_result: dict, vt_status: dict, geo: dict,
+                      related: pd.DataFrame, intel_hits: set[str],
+                      ips: pd.DataFrame, cfg) -> None:
+    panel_title("VirusTotal domain report", "API v3")
+    if not vt_status.get("connected"):
+        st.info("VirusTotal integration not connected.")
+        st.caption(vt_status.get("detail", ""))
+    else:
+        left, right = st.columns([1, 1], gap="large")
+        with left:
+            _vt_summary_panel(vt_result, vt_status, domain)
+        with right:
+            detection_table(vt_result, key="dd_intel_engines")
+
+    if not ips.empty:
+        section("Response IP reputation", "inspect an answer IP")
+        ip_choice = st.selectbox("Choose an answer IP", ips["response_ip"].tolist(),
+                                 key="dd_ip_choice")
+        vt = VirusTotal(cfg)
+        geo_ip = geo or {}
+        col_a, col_b = st.columns([1, 1], gap="large")
+        with col_a:
+            ip_result = vt.lookup_ip(ip_choice)
+            if ip_result.get("status") == "ok":
+                color = _VERDICT_COLOR.get(ip_result.get("verdict"), MUTED)
+                st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">VirusTotal IP</span>{_vt_status_pill(True)}</div>
+  <div class="intel-ratio"><span class="big" style="color:{color}">{_esc(ip_result.get('ratio', '0/0'))}</span>
+    <span class="of">engines flagged</span></div>
+  <div class="kv"><span class="k">Verdict</span><span class="v" style="color:{color}">{_esc(str(ip_result.get('verdict', '')).title())}</span></div>
+  <div class="kv"><span class="k">Owner</span><span class="v">{_esc(ip_result.get('as_owner') or '\u2014')}</span></div>
+  <div class="kv"><span class="k">Country</span><span class="v">{_esc(ip_result.get('country') or '\u2014')}</span></div>
+  <div class="ec-src">source: virustotal &middot; {_esc(_fmt_ts(ip_result.get('fetched_at')))}</div>
+</div>
+""", unsafe_allow_html=True)
+            else:
+                st.info(str(ip_result.get("reason", "No VirusTotal IP data.")))
+        with col_b:
+            if geo_ip.get("status") == "ok":
+                st.markdown(f"""
+<div class="intel-panel">
+  <div class="ec-head"><span class="ec-title">GeoIP</span><span class="ec-state ok">available</span></div>
+  <div class="kv"><span class="k">Country</span><span class="v">{_esc(geo_ip.get('country') or '\u2014')}</span></div>
+  <div class="kv"><span class="k">City</span><span class="v">{_esc(geo_ip.get('city') or '\u2014')}</span></div>
+  <div class="kv"><span class="k">ASN</span><span class="v">{_esc(geo_ip.get('asn') or '\u2014')}</span></div>
+  <div class="kv"><span class="k">Org</span><span class="v">{_esc(geo_ip.get('org') or '\u2014')}</span></div>
+  <div class="ec-src">source: geoip &middot; {_esc(_fmt_ts(geo_ip.get('fetched_at')))}</div>
+</div>
+""", unsafe_allow_html=True)
+            else:
+                st.info(str(geo_ip.get("reason", "GeoIP is not configured.")))
+        st.caption("GeoIP is only shown when a local database is explicitly configured.")
+
+    section("Related domains", "shared observed infrastructure")
+    if related.empty:
+        st.info("No other domain in this log resolved to the same IPs.")
+    else:
+        st.dataframe(
+            related.rename(columns={"registrable_domain": "Domain",
+                                    "shared_ips": "Shared IPs", "queries": "Queries"}),
+            width="stretch", hide_index=True,
+            column_config={
+                "Domain": st.column_config.TextColumn("Domain", width="large"),
+                "Shared IPs": st.column_config.NumberColumn("Shared IPs", format="%d"),
+                "Queries": st.column_config.NumberColumn("Queries", format="%d"),
+            },
+        )
+
+    section("Local threat intelligence", "offline indicator files")
+    if not intel_hits:
+        st.info("No local intel files configured (enrichment.intel_files).")
+    elif domain in intel_hits:
+        st.error(f"{domain} matches a local threat-intel indicator.")
+    else:
+        st.success(f"{domain} is not present in the {len(intel_hits):,} loaded indicators.")
+
+
+def render_domain_detail(raw_df: pd.DataFrame, alerts_df: pd.DataFrame, cfg=None,
+                         is_demo: bool = False):
+    cfg = cfg or get_config()
     page_intro(
         "globe", "Domain Detail",
-        "Full query history and every detector finding for a single registrable domain.",
+        "Single-domain investigation workspace: query history, detector evidence, "
+        "related hosts and threat intelligence in one place.",
     )
 
     domain_options = sorted(d for d in raw_df["registrable_domain"].dropna().unique() if d)
@@ -1599,7 +2579,8 @@ def render_domain_detail(raw_df: pd.DataFrame, alerts_df: pd.DataFrame):
 
     with st.container(border=True):
         panel_title("Scope", "pick a domain")
-        only_flagged = st.checkbox("Show only domains with alerts", value=not alerts_df.empty)
+        only_flagged = st.checkbox("Show only domains with alerts", value=not alerts_df.empty,
+                                   key="dd_only_flagged")
         if only_flagged and not alerts_df.empty:
             flagged = set()
             for value in alerts_df["domain"]:
@@ -1617,55 +2598,96 @@ def render_domain_detail(raw_df: pd.DataFrame, alerts_df: pd.DataFrame):
             if top_reg in domain_options:
                 default_idx = domain_options.index(top_reg)
 
-        selected = st.selectbox("Choose a domain", domain_options, index=default_idx)
+        selected = st.selectbox("Choose a domain", domain_options, index=default_idx,
+                                key="dd_domain_choice")
 
-    render_domain_breadcrumb(selected)
+    stats = domain_stats(raw_df, alerts_df, selected)
+    alerts = domain_alerts(alerts_df, selected)
+    grp = domain_rows(raw_df, selected)
+    breakdown = query_breakdown(raw_df, selected)
+    hosts = domain_hosts(raw_df, alerts_df, selected)
+    related = related_domains(raw_df, selected)
+    ips = response_ip_summary(grp, selected, limit=12)
 
-    domain_alerts = alerts_df[
-        alerts_df.apply(lambda row: _alert_matches_domain(row, selected), axis=1)
-    ] if not alerts_df.empty else alerts_df
+    vt = VirusTotal(cfg)
+    vt_status = vt.status()
+    vt_key = f"vt_domain::{selected}"
+    if vt_key not in st.session_state:
+        # Returns an explicit unavailable state when the integration is
+        # disabled or the API key is missing - never a network call.
+        st.session_state[vt_key] = vt.lookup_domain(selected)
+    vt_result = st.session_state[vt_key]
 
-    grp = raw_df[raw_df["registrable_domain"] == selected].sort_values("timestamp")
-    nx_rate = (grp["response_code"] == "NXDOMAIN").mean() * 100 if len(grp) else 0.0
-    kpi_row([
-        dict(label="Total queries", value=f"{len(grp):,}",
-             sub="in selected range", accent=ACCENT, icon="\U0001F4E1"),
-        dict(label="Source hosts", value=f"{grp['src_ip'].nunique():,}",
-             sub="unique clients", accent=ACCENT_2, icon="\U0001F5A5"),
-        dict(label="NXDOMAIN rate", value=f"{nx_rate:.0f}%",
-             sub="failed resolutions", accent=SEV["Critical"] if nx_rate > 20 else ACCENT_3,
-             icon="\u26A0"),
-        dict(label="Detector hits", value=f"{domain_alerts['detector'].nunique() if not domain_alerts.empty else 0:,}",
-             sub="distinct detectors", accent=SEV["High"], icon="\U0001F50D"),
-    ])
+    intel_hits: set[str] = set()
+    try:
+        intel_hits = load_intel_files(cfg.enrichment.intel_files)
+    except Exception:
+        intel_hits = set()
 
-    if not domain_alerts.empty:
-        section("Detector findings", f"{len(domain_alerts)} alert(s) for this domain")
-        for _, row in domain_alerts.iterrows():
-            render_alert_card(row)
-    else:
-        st.info("No detector flagged this domain.")
+    # RDAP state is needed before the widgets render; read (never assign) the
+    # widget's session key so the lookup below reflects the current toggle.
+    allow_rdap = st.session_state.get(f"rdap_live::{selected}",
+                                      not cfg.enrichment.offline)
+    rdap = None
+    try:
+        rdap = RDAPEnricher(cfg).lookup(selected, offline=not allow_rdap)
+    except Exception:
+        rdap = None
 
-    section("Query history", "chronological events")
-    with st.container(border=True):
-        st.dataframe(
-            grp[["timestamp", "src_ip", "query_type", "response_code", "response_ip", "ttl"]]
-            .rename(columns={
-                "timestamp": "Timestamp", "src_ip": "Source IP", "query_type": "Type",
-                "response_code": "Response", "response_ip": "Answer IP", "ttl": "TTL",
-            }),
-            width="stretch", hide_index=True,
-            column_config={
-                "Timestamp": st.column_config.DatetimeColumn(
-                    "Timestamp", format="MMM DD, HH:mm:ss",
-                ),
-                "Source IP": st.column_config.TextColumn("Source IP", width="small"),
-                "Type": st.column_config.TextColumn("Type", width="small"),
-                "Response": st.column_config.TextColumn("Response", width="small"),
-                "Answer IP": st.column_config.TextColumn("Answer IP", width="medium"),
-                "TTL": st.column_config.NumberColumn("TTL", format="%d", width="small"),
-            },
+    domain_header(stats, vt_result, is_demo=is_demo)
+
+    _, toggle_col, open_col, act_col = st.columns([2.55, 1.0, 1.0, 0.9], gap="small")
+    with toggle_col:
+        st.toggle(
+            "Live RDAP lookup",
+            value=allow_rdap,
+            key=f"rdap_live::{selected}",
+            help="Offline by default. Enabling this sends only the registrable "
+                 "domain to rdap.org.",
         )
+    with open_col:
+        st.link_button("Open in VirusTotal", virustotal_url(selected), width="stretch")
+    with act_col:
+        with st.popover("Actions", width="stretch"):
+            _domain_actions_menu(selected, stats, alerts, rdap, vt_result)
+
+    tabs = st.tabs(["Overview", "Query Analysis", "Related Hosts",
+                    "Threat Intelligence (VirusTotal)"])
+
+    with tabs[0]:
+        _domain_tab_overview(selected, stats, vt_result, vt_status,
+                             rdap, allow_rdap, cfg)
+
+        geo = GeoIP(cfg)
+        top_ip = ips.iloc[0]["response_ip"] if not ips.empty else ""
+        geo_result = geo.lookup(top_ip) if top_ip else \
+            {"status": "unavailable", "source": "geoip", "reason": "No response IPs."}
+
+        section("Enrichment summary", "five independent sources")
+        enrichment_grid(_intel_cards(
+            selected, stats, vt_result, rdap, allow_rdap, geo_result,
+            related, intel_hits,
+        ))
+
+        section("Security assessment", "composed from detector and intel evidence")
+        _assessment_action_row(selected, stats, vt_result, alerts, cfg)
+
+        section("Detector findings", f"{len(alerts)} alert(s) for this domain")
+        if alerts.empty:
+            st.info("No detector flagged this domain.")
+        else:
+            for _, row in alerts.iterrows():
+                render_alert_card(row)
+
+    with tabs[1]:
+        _domain_tab_queries(grp, breakdown)
+
+    with tabs[2]:
+        _domain_tab_hosts(hosts)
+
+    with tabs[3]:
+        _domain_tab_intel(selected, vt_result, vt_status, geo_result, related,
+                          intel_hits, ips, cfg)
 
 
 def render_host_investigation(alerts_df: pd.DataFrame, host_risk_df: pd.DataFrame):
@@ -1678,7 +2700,9 @@ def render_host_investigation(alerts_df: pd.DataFrame, host_risk_df: pd.DataFram
         return
 
     options = host_risk_df["src_ip"].tolist()
-    selected = st.selectbox("Choose a host", options, index=0)
+    focus = st.session_state.pop("focus_host", None)
+    default_idx = options.index(focus) if focus in options else 0
+    selected = st.selectbox("Choose a host", options, index=default_idx)
     row = host_risk_df[host_risk_df["src_ip"] == selected].iloc[0]
 
     tactic_summary = host_tactic_summary(alerts_df, selected)
@@ -2004,6 +3028,12 @@ def main():
     st.markdown(CUSTOM_CSS, unsafe_allow_html=True)
     cfg = get_config()
 
+    # Apply a deferred navigation redirect *before* the nav radio is created,
+    # which is the only point where its session-state key may be assigned.
+    redirect = st.session_state.pop("nav_redirect", None)
+    if redirect:
+        st.session_state["nav_page"] = redirect
+
     st.sidebar.markdown(f"""
 <div class="side-brand">
   <div class="side-logo">{svg_icon("shield", 22, "#04121A", 2.0)}</div>
@@ -2020,6 +3050,7 @@ def main():
          "Triage", "Exports", "Live Status", "Detector Performance"],
         format_func=lambda p: f":material/{MATERIAL_ICONS.get(p, 'circle')}:  {p}",
         label_visibility="collapsed",
+        key="nav_page",
     )
     st.sidebar.divider()
 
@@ -2118,7 +3149,10 @@ def main():
     elif page == "Alerts":
         render_alerts(alerts_view, suppressed_count)
     elif page == "Domain Detail":
-        render_domain_detail(raw_view, alerts_view)
+        render_domain_detail(
+            raw_view, alerts_view, cfg,
+            is_demo=(source_choice == "Bundled synthetic demo data"),
+        )
     elif page == "Host Investigation":
         render_host_investigation(alerts_view, host_risk_df)
     elif page == "Triage":

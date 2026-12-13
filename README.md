@@ -202,9 +202,42 @@ risk:
 
 enrichment:
   offline: true          # no network calls by default
+  virustotal:
+    enabled: false       # opt-in; set VT_API_KEY in the environment
+  geoip:
+    enabled: false       # opt-in; point at a local MaxMind .mmdb
 ```
 
 Point the app at another file with `DNSMON_CONFIG=/path/to/config.yaml`.
+
+### Optional threat intelligence (VirusTotal)
+
+The **Domain Detail** page can show VirusTotal reputation, engine verdicts,
+categories and related-IP intelligence. It is **off by default** and never
+replaces the eight local detectors.
+
+```bash
+# Windows (PowerShell)
+$env:VT_API_KEY = "your-key"
+# Linux / macOS
+export VT_API_KEY="your-key"
+```
+
+Then set `enrichment.virustotal.enabled: true` in `config.yaml`. The client:
+
+* reads the key **only** from the environment (never committed or logged);
+* caches responses in `.cache/virustotal.sqlite` (TTL `cache_ttl_hours`);
+* throttles to `rate_limit_per_minute` (VirusTotal's public tier is 4/min);
+* supports domain **and** IP lookups on VirusTotal API v3;
+* shows an explicit *"VirusTotal integration not connected"* state otherwise.
+
+Missing intelligence is treated as **unknown**, never as clean or malicious, so
+no new false positives are introduced. See
+[`docs/THREAT_INTEL.md`](docs/THREAT_INTEL.md) for privacy notes and the full
+field reference.
+
+GeoIP is similarly opt-in and only reads a **local** MaxMind database
+(`maxminddb` package); no web geo-location service is contacted.
 
 ## Usage
 

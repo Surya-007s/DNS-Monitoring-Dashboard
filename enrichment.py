@@ -86,10 +86,16 @@ class _Cache:
 
 def _parse_rdap(payload: dict) -> dict:
     registered = None
+    expiration = None
+    last_changed = None
     for event in payload.get("events", []) or []:
-        if str(event.get("eventAction", "")).lower() == "registration":
+        action = str(event.get("eventAction", "")).lower()
+        if action == "registration" and registered is None:
             registered = event.get("eventDate")
-            break
+        elif action in ("expiration", "expiry") and expiration is None:
+            expiration = event.get("eventDate")
+        elif action == "last changed" and last_changed is None:
+            last_changed = event.get("eventDate")
 
     age_days = None
     if registered:
@@ -117,6 +123,8 @@ def _parse_rdap(payload: dict) -> dict:
 
     return {
         "registered": registered,
+        "expiration": expiration,
+        "last_changed": last_changed,
         "age_days": round(age_days, 2) if age_days is not None else None,
         "registrar": registrar,
         "source": "rdap",

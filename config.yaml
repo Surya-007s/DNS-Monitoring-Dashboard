@@ -310,6 +310,22 @@ enrichment:
   timeout_seconds: 10.0
   retries: 2
   intel_files: []
+  # Optional VirusTotal API v3. Stays disabled until both `enabled: true` and
+  # the `VT_API_KEY` environment variable are set; results are cached.
+  virustotal:
+    enabled: false
+    api_key_env: "VT_API_KEY"
+    base_url: "https://www.virustotal.com/api/v3"
+    cache_path: ".cache/virustotal.sqlite"
+    cache_ttl_hours: 24
+    rate_limit_per_minute: 4
+    timeout_seconds: 15
+    retries: 1
+  # Optional offline GeoIP from a local MaxMind .mmdb (requires maxminddb).
+  geoip:
+    enabled: false
+    database_path: ""
+    provider: "maxmind"
 
 export:
   min_score: 65.0
